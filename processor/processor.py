@@ -30,7 +30,6 @@ import logging
 import torch.nn.functional as F
 from models.clip.clip import tokenize, _transform
 from models.clip.simple_tokenizer import SimpleTokenizer
-from models.make_model_clipreid import PromptLearner,TextEncoder
 from solver.scheduler_factory import create_scheduler
 from loss.supcontrast import SupConLoss
 from loss.triplet_loss import TripletLoss,PlasticityLoss
@@ -42,10 +41,19 @@ def is_master(args):
 
 
 
-def get_loss(model, images, target,camid, xent,id_loss,triplet=None):
-    total_loss = 0.0
-    cls_score = 0.0
-    return total_loss,cls_score
+def get_loss(model, images, target, camid, xent, id_loss, triplet):
+    # The bundled Python 3.7 processor calls get_loss_img2text2 during training.
+    _, visual_cls, visual_proj, text, fused, logits = model(images, label=target)
+    visual_unit = visual_proj / visual_proj.norm(dim=-1, keepdim=True)
+    text_unit = text / text.norm(dim=-1, keepdim=True)
+
+    classification = id_loss(logits, target)
+    image_to_text = xent(visual_unit, text_unit, target, target)
+    text_to_image = xent(text_unit, visual_unit, target, target)
+    visual_triplet = triplet(visual_proj, target)[0] + triplet(visual_cls, target)[0]
+    fused_triplet = triplet(fused, target)[0]
+    total = visual_triplet + classification + fused_triplet + (image_to_text + text_to_image) / 2
+    return total, logits
 
 
 def do_train(cfg,
